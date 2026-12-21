@@ -1,0 +1,7 @@
+VCD info: dumpfile results/boundary.vcd opened for output.
+PASS write/read periods 8/16 ns, writes=742 reads=742 blocked writes=764 blocked reads=720
+tb/tb_fifo.sv:112: $finish called at 33176000 (1ps)
+PASS write/read periods 16/8 ns, writes=769 reads=769 blocked writes=737 blocked reads=693
+tb/tb_fifo.sv:112: $finish called at 32944000 (1ps)
+PASS write/read periods 12/20 ns, writes=879 reads=879 blocked writes=627 blocked reads=583
+tb/tb_fifo.sv:112: $finish called at 41520000 (1ps)
