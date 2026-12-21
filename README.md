@@ -1,42 +1,302 @@
-# Dual-clock FIFO · 16 × 8 bits
+# Asynchronous FIFO Design and Verification using SystemVerilog
 
-## Run on macOS
+## 1. Project Overview
 
-Extract the archive. Open Terminal in the folder containing run.sh (in Finder, Control-click the folder and choose New Terminal at Folder under Services). If brew is missing, install Homebrew from https://brew.sh and follow its printed shell setup steps.
+This project implements a 16-depth, 8-bit asynchronous First-In,
+First-Out (FIFO) buffer for transferring data between two independent
+clock domains.
 
-```sh
+The design uses Gray-coded pointers, two-stage flip-flop synchronizers
+and independent read and write control logic to manage clock domain
+crossing (CDC).
+
+Functional verification is performed using a self-checking SystemVerilog
+testbench with directed and randomized test scenarios across multiple
+clock configurations.
+
+## 2. Design Specifications
+
+| Parameter | Specification |
+|---|---|
+| Hardware Description Language | SystemVerilog |
+| FIFO Architecture | Dual-clock asynchronous FIFO |
+| Data Width | 8 bits |
+| FIFO Depth | 16 entries |
+| Storage Capacity | 128 bits |
+| Pointer Width | 5 bits |
+| Pointer Encoding | Binary and Gray code |
+| Synchronization | Two-stage flip-flop synchronizers |
+| Reset | Active-low with synchronized release |
+| Overflow Protection | Full flag |
+| Underflow Protection | Empty flag |
+| Verification | Self-checking randomized testbench |
+| Simulator | Icarus Verilog |
+| Waveform Viewer | Surfer / GTKWave |
+
+## 3. FIFO Architecture
+
+The FIFO consists of independent read and write control circuits,
+dual-port storage and pointer synchronization logic.
+
+```mermaid
+flowchart TD
+    A[Write Data] --> B[Write Control]
+    B --> C[16 x 8 Dual-Port Storage]
+    C --> D[Read Control]
+    D --> E[Read Data]
+
+    B --> F[Write Gray Pointer]
+    F --> G[Two-Stage Synchronizer]
+    G --> H[Empty Flag Logic]
+    H --> D
+
+    D --> I[Read Gray Pointer]
+    I --> J[Two-Stage Synchronizer]
+    J --> K[Full Flag Logic]
+    K --> B
+```
+
+### Write Domain
+
+- Operates on the rising edge of `wr_clk`.
+- Accepts data when `wr_en` is asserted and `full` is low
+  after reset initialization.
+- Updates the binary and Gray-coded write pointers.
+- Prevents additional writes when the FIFO is full.
+
+### Read Domain
+
+- Operates on the rising edge of `rd_clk`.
+- Accepts reads when `rd_en` is asserted and `empty` is low
+  after reset initialization.
+- Returns the oldest unread data.
+- Prevents additional reads when the FIFO is empty.
+
+## 4. Clock Domain Crossing (CDC)
+
+### Gray Code Conversion
+
+Binary pointers are converted into Gray code before crossing clock
+domains.
+
+```systemverilog
+gray = binary ^ (binary >> 1);
+```
+
+Adjacent Gray code values differ by only one bit, reducing the
+possibility of inconsistent pointer sampling across clock domains.
+
+### Pointer Synchronization
+
+Each Gray-coded pointer passes through a two-stage synchronizer
+in the opposite clock domain.
+
+- Write pointers are synchronized into the read clock domain.
+- Read pointers are synchronized into the write clock domain.
+- Independent reset release synchronizers initialize each domain.
+
+Synchronization introduces latency. Consequently, full and empty
+flags may remain asserted for several clock cycles after the
+corresponding condition has changed in the opposite domain.
+
+### Full and Empty Detection
+
+| Condition | Detection Method |
+|---|---|
+| Empty | Next read Gray pointer equals synchronized write Gray pointer |
+| Full | Next write Gray pointer equals synchronized read Gray pointer with its two most significant bits inverted |
+
+The lower four binary pointer bits select the storage address.
+The fifth bit distinguishes successive passes through the FIFO.
+
+## 5. Module Interface
+
+| Signal | Direction | Width | Description |
+|---|---|---|---|
+| `wr_clk` | Input | 1 | Write clock |
+| `rd_clk` | Input | 1 | Read clock |
+| `reset_n` | Input | 1 | Active-low reset |
+| `wr_en` | Input | 1 | Write enable |
+| `rd_en` | Input | 1 | Read enable |
+| `wr_data` | Input | 8 | Input data |
+| `rd_data` | Output | 8 | Registered output data |
+| `full` | Output | 1 | FIFO full indicator |
+| `empty` | Output | 1 | FIFO empty indicator |
+
+## 6. Verification Methodology
+
+A self-checking SystemVerilog testbench uses an independent
+reference queue to verify FIFO behaviour.
+
+Every accepted write is recorded in the reference queue.
+For each accepted read, the output is compared against the oldest
+expected value after a 1 ns sampling delay.
+
+### Directed Test Cases
+
+- Reset and initialization
+- FIFO filling to maximum capacity
+- Overflow protection
+- FIFO draining to empty
+- Underflow protection
+- Sequential data integrity
+- Pointer wraparound
+
+### Randomized Verification
+
+- 2,000 randomized request cycles per clock domain per configuration
+- Independent read and write requests
+- Three different clock configurations
+- Automatic data comparison using a reference queue
+- Final FIFO drain and transaction count comparison
+
+A 1 ns phase offset separates clock edges to avoid simultaneous
+updates to the shared testbench reference queue.
+
+## 7. Simulation Results
+
+All three clock configurations passed functional simulation.
+
+| Write Period | Read Period | Accepted Writes | Accepted Reads | Status |
+|---|---|---:|---:|---|
+| 8 ns | 16 ns | 742 | 742 | PASS |
+| 16 ns | 8 ns | 769 | 769 | PASS |
+| 12 ns | 20 ns | 879 | 879 | PASS |
+| **Total** | | **2,390** | **2,390** | **PASS** |
+
+### Verification Summary
+
+- **3/3 clock configurations passed**
+- **2,390 accepted writes**
+- **2,390 corresponding reads verified**
+- **Zero reported data mismatches**
+- **Overflow and underflow protection exercised**
+
+Randomized transaction counts may vary across simulator versions.
+
+[View simulation reference results](results/reference.txt)
+
+## 8. Waveform Analysis
+
+The following waveform was captured using Surfer during the
+directed boundary test.
+
+![Asynchronous FIFO Simulation Waveform](results/fifo_waveform.png)
+
+### Waveform Observations
+
+| Operation | Observed Behaviour |
+|---|---|
+| Reset | Read and write domains initialize independently |
+| Write Operation | Write pointer advances with accepted writes |
+| FIFO Full | Full flag asserts after 16 accepted writes |
+| Overflow Protection | Additional write requests are blocked |
+| Read Operation | Data is retrieved in FIFO order |
+| Data Integrity | Values from 0x00 to 0x0F are read sequentially |
+| FIFO Empty | Empty flag asserts after the final accepted read |
+| Underflow Protection | Additional read requests are blocked |
+| Pointer Synchronization | Synchronization latency is visible |
+
+The waveform captures the directed boundary test before randomized
+traffic begins.
+
+[Download VCD waveform](results/boundary.vcd)
+
+## 9. Repository Structure
+
+| File | Description |
+|---|---|
+| [rtl/async_fifo.sv](rtl/async_fifo.sv) | Asynchronous FIFO RTL implementation |
+| [tb/tb_fifo.sv](tb/tb_fifo.sv) | Self-checking SystemVerilog testbench |
+| [results/boundary.vcd](results/boundary.vcd) | Simulation waveform data |
+| [results/fifo_waveform.png](results/fifo_waveform.png) | Waveform visualization |
+| [results/reference.txt](results/reference.txt) | Reference simulation results |
+| [run.sh](run.sh) | Automated compilation and simulation script |
+| README.md | Project documentation |
+
+## 10. Tools and Technologies
+
+- SystemVerilog
+- Icarus Verilog
+- Surfer
+- GTKWave (alternative waveform viewer)
+- Visual Studio Code
+- Git and GitHub
+
+## 11. Running the Simulation
+
+### Clone the Repository
+
+```bash
+git clone https://github.com/savarsinghal5-oss/Asynchronous-FIFO-SystemVerilog.git
+cd Asynchronous-FIFO-SystemVerilog
+```
+
+### Install Dependencies on macOS
+
+```bash
 brew install icarus-verilog
+brew install surfer
+```
+
+### Compile and Simulate
+
+```bash
 bash run.sh
 ```
 
-Look for three PASS lines. The script compiles each case separately and stops on failure. The included results/reference.txt was produced with Icarus Verilog 12 on Linux. Random counts can vary with simulator version. The script regenerates results/boundary.vcd. Open the folder in VS Code to browse the code.
+The simulation script compiles and executes all three clock
+configurations and stops if a test fails.
 
-## How to use the module
+Successful execution produces three PASS messages.
 
-The source is rtl/async_fifo.sv. Drive reset_n low at startup, then high with both clocks running. Hold each enable low for the first two rising edges of its own clock after release. Reset discards all queued data. Each clock domain has its own reset release synchronizer.
+### View Waveforms
 
-| Rising edge | Acceptance after reset release | Effect |
-| --- | --- | --- |
-| wr_clk | wr_en and full is low | Store wr_data at the current write address |
-| rd_clk | rd_en and empty is low | Update rd_data with the oldest unread byte after the edge |
+Using Surfer:
 
-A blocked request leaves the local pointer in place. rd_data holds its previous value between accepted reads. Sample the flag before the active edge to determine acceptance. Requests held high repeat at each eligible edge.
+```bash
+surfer results/boundary.vcd
+```
 
-## Follow a byte through the design
+Alternatively, using GTKWave:
 
-1. The low four binary pointer bits select one of 16 slots. The fifth bit distinguishes the next trip around the buffer. A write to slot 15 advances the address to 0.
-2. Each domain registers its next pointer in Gray code using binary XOR (binary shifted right one). Adjacent pointer values differ by one bit. Two flip-flops in the opposite domain sample that value. The data itself stays in the dual-port storage until read.
-3. Empty asserts when the next read pointer matches the synchronized write pointer. Full asserts when the next write pointer leads the synchronized read pointer by 16 positions. In Gray code this flips the upper two bits. For example, binary 0 and 16 encode as 00000 and 11000.
-4. Synchronization and registered flags take time. A newly written byte may remain invisible to the reader for several clocks. A freed slot may likewise take several clocks to become available.
+```bash
+gtkwave results/boundary.vcd
+```
 
-## Check the evidence
+## 12. Reset and Operating Requirements
 
-Open results/boundary.vcd in a VCD viewer such as GTKWave. Expand tb_fifo and add wr_clk, wr_en, wr_data, full, rd_clk, rd_en, rd_data and empty. Under dut add wr_bin and rd_bin. Set the data radix to hexadecimal.
+- Assert `reset_n` low during initialization.
+- Release reset with both clocks running.
+- Hold each enable low for the first two rising edges of its
+  respective clock following reset release.
+- Reset discards all previously queued data.
+- Blocked requests leave the corresponding pointer unchanged.
+- The registered read output retains its previous value between
+  accepted reads.
 
-First find the three empty reads. Then watch 00 through 0F enter storage. Full rises on the sixteenth write. The next three attempts (10, 11, 12) leave wr_bin at 16. During the drain the first accepted read produces 00 and the last produces 0F. Empty then rises. The trace stops before random traffic to keep the boundary easy to inspect.
+## 13. Limitations and Future Scope
 
-The independent queue in tb/tb_fifo.sv records every accepted write. On each accepted read the checker removes the oldest expected value and compares it with the registered output after 1 ns. This catches mismatches, including loss or reordering of distinct values. Capacity checks, the final drain and equal totals catch excess or missing transactions. Each case drives 2,000 randomized request cycles per side after the directed tests.
+The current implementation has been functionally verified through
+RTL simulation.
 
-The write/read periods in ns are 8/16, 16/8 and 12/20. The 1 ns phase offset keeps edges distinct for the shared testbench queue. Preserve even half-periods if modifying these cases. Each run requires at least 128 reads, enough for eight passes through storage.
+Further development opportunities include:
 
-This is RTL simulation. Hardware implementation still needs target-specific memory inference checks, timing constraints on Gray bus skew and delay, and clock-domain crossing review. Digital simulation cannot establish metastability reliability.
+- Parameterizable FIFO depth and data width
+- SystemVerilog Assertions (SVA)
+- Functional and code coverage analysis
+- Formal verification of FIFO properties
+- FPGA synthesis and implementation
+- Static timing analysis
+- Target-specific memory inference verification
+- Gray code bus skew and delay constraints
+- Structural CDC analysis
+
+Digital RTL simulation alone cannot establish physical
+metastability reliability or hardware timing closure.
+
+## Author
+
+**Savar Singhal**
+
+[GitHub Profile](https://github.com/savarsinghal5-oss)
